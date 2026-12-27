@@ -1,6 +1,6 @@
 /* Kai Po Che! sound. Voices and music are recordings in audio/, small effects are made in the browser. */
 (function () {
-  let ctx = null, master, music, voices, fx, noise, wind, scrape, muted = false, musicOn = true, song = null, wantSong = null, owed = false, opener = [];
+  let ctx = null, master, music, voices, fx, noise, wind, scrape, muted = false, musicOn = true, song = null, wantSong = null, owed = false, missed = false, opener = [], later = true;
   const D = window.Data, bufs = {}, wait = {}, talking = {};
 
   function start() {
@@ -8,18 +8,22 @@
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     try { ctx = new AC(); } catch (e) { ctx = null; return; }
-    ctx.onstatechange = () => { dispatchEvent(new Event('soundchange')); if (owed && ctx.state === 'running') { owed = false; Promise.all(OPENING.map((n) => load(n))).then(() => hail(ctx.currentTime + 0.12)); } };
+    ctx.onstatechange = () => { if (owed && ctx.state === 'running') { owed = false; Promise.all(OPENING.map((n) => load(n))).then(() => hail(ctx.currentTime + 0.12)); } };
     const bus = (v, to) => { const g = ctx.createGain(); g.gain.value = v; g.connect(to); return g; };
     const squash = ctx.createDynamicsCompressor(); squash.connect(ctx.destination);
     master = bus(muted ? 0 : 0.85, squash); music = bus(0.3, master); voices = bus(1, master); fx = bus(0.6, master);
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     wind = loop('lowpass', 420, 0.05); scrape = loop('bandpass', 3400, 0);
+    if (!later) rest();
+  }
+  function rest() {                                               // voices and music wait until the first screen has its pictures
+    later = false; if (!ctx) return;
     D.ORDER.filter((id) => D.CAST[id].cut).forEach((id) => load(id));
     if (wantSong) theme(wantSong);
   }
   function load(name, tries = 3) {                                // a dropped download is asked for again
-    if (!wait[name]) wait[name] = fetch('audio/' + name + '.mp3').then((r) => { if (!r.ok) throw r.status; return r.arrayBuffer(); })
+    if (!wait[name]) wait[name] = fetch('audio/' + name + '.mp3', { priority: OPENING.includes(name) ? 'high' : 'low' }).then((r) => { if (!r.ok) throw r.status; return r.arrayBuffer(); })
       .then((b) => ctx.decodeAudioData(b)).then((b) => (bufs[name] = b)).catch((e) => {
         window.kaataSoundError = name + ': ' + e; wait[name] = null;
         if (tries > 1) return new Promise((r) => setTimeout(r, 400)).then(() => load(name, tries - 1));
@@ -94,13 +98,13 @@
   let lands = 0;
   const blocked = () => !ctx || ctx.state !== 'running';
   function opening(wait) {                                        // wait = seconds until the logo lands
-    opener = []; lands = 0; owed = false; if (blocked()) return;
+    opener = []; lands = 0; owed = false; missed = blocked(); if (missed) return;
     const t = ctx.currentTime + 0.02; lands = t + wait;
     plays.patang(t); take('swoop', t, 0.42, 0.55, 7, 0.6);
     hail(lands);
   }
   function openingOver() {                                        // skipped before the logo landed: shout now
-    if (blocked()) { owed = true; return; }                       // never heard: shout at the first click
+    if (missed) { missed = false; if (blocked()) owed = true; else hail(ctx.currentTime + 0.12); return; }      // not heard yet: shout at the first click
     if (!lands || ctx.currentTime >= lands) return;
     for (const s of opener) { try { s.stop(); } catch (e) {} }
     opener = []; lands = 0; music.gain.cancelScheduledValues(ctx.currentTime); hail(ctx.currentTime + 0.12);
@@ -135,19 +139,20 @@
 
   function theme(m) {                                             // m = [file, loop seconds, speed]
     wantSong = m;
-    if (!ctx || (song && song.key === m.join())) return;
-    if (song) { const old = song; old.g.gain.setTargetAtTime(0, ctx.currentTime, 0.25); setTimeout(() => { try { old.s.stop(); } catch (e) {} }, 1200); song = null; }
-    load(m[0]).then(() => {
+    if (!ctx || later || (song && song.key === m.join())) return;
+    const go = () => load(m[0]).then(() => {
       if (!bufs[m[0]] || wantSong !== m || (song && song.key === m.join())) return;
+      if (song) { const old = song; old.g.gain.setTargetAtTime(0, ctx.currentTime, 0.25); setTimeout(() => { try { old.s.stop(); } catch (e) {} }, 1200); song = null; }
       const s = ctx.createBufferSource(), g = ctx.createGain();
       s.buffer = bufs[m[0]]; s.loop = true; s.loopStart = 0.02; s.loopEnd = Math.min(m[1], s.buffer.duration); s.playbackRate.value = m[2] || 1;
       g.gain.setValueAtTime(0.001, ctx.currentTime); g.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.5); s.connect(g); g.connect(music); s.start(0, 0.02);
       song = { s, g, key: m.join() };
     });
+    if (wait[m[0]]) go(); else setTimeout(() => { if (wantSong === m) go(); }, 300);      // flicking through the cities does not fetch every song
   }
 
   window.Sound = {
-    start, say, shout, theme, opening, openingOver,
+    start, rest, say, shout, theme, opening, openingOver,
     get blocked() { return blocked(); },
     ready: () => (ctx ? Promise.all(OPENING.map((n) => load(n))).then(() => blocked() && new Promise((r) => { ctx.addEventListener('statechange', r, { once: true }); setTimeout(r, 250); })) : Promise.resolve()),
     play(name) { if (ctx && plays[name]) plays[name](ctx.currentTime + 0.01); },

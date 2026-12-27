@@ -4,10 +4,11 @@
   const { CAST, ORDER, CITIES, PLACES, RIVALS, STORY } = D;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const cv = $('sky'), g = cv.getContext('2d'), stage = $('stage');
-  const pic = (n) => { const i = new Image(); i.src = 'img/' + n; return i; };
+  const { want } = Art, pic = (n) => Art.pic('img/' + n);
   const KITE = {}, BG = {};
   for (const id of [...ORDER, 'gold']) KITE[id] = pic(`kite-${id}.png`);
   for (const c of PLACES) BG[c] = pic(`city-${c}.jpg`);
+  const NAME = pic('name.png');
   const pick = (a) => a[Math.floor(Math.random() * a.length)], clamp = K.clamp;
   const SIDES = ['p', 'r'], FEET = { p: { x: 212, y: 630 }, r: { x: 1052, y: 630 } };
 
@@ -32,7 +33,7 @@
     if (focus) $(focus).focus({ preventScroll: true }); else document.activeElement?.blur?.();
   }
   function place(city, dark, quiet) {
-    if (view.city !== city) { view.old = view.city; view.fade = 1; view.city = city; }
+    want(BG[city]); if (view.city !== city) { view.old = view.city; view.fade = 1; view.city = city; }
     view.want = save.sky === 'auto' ? dark : { din: 0, shaam: 0.5, raat: 1 }[save.sky];
     if (!quiet) Sound.theme(CITIES[city].music);
   }
@@ -40,21 +41,24 @@
     m = null; lesson = null; body.classList.remove('duo', 'lesson'); clearShouts();
     const n = save.stop; $('storyLine').textContent = n && n < 5 ? `Dadaji ki Sunehri Patang, muqabla ${n + 1} se aage` : STORY.title;
     const loot = Object.values(save.loot).reduce((a, b) => a + b, 0); $('rajaLine').textContent = save.best ? `Record: ${save.best} patang` : 'Ek patang, kitne rival?'; $('goSet').textContent = loot ? `Settings (${loot} patang looti)` : 'Settings';
-    set.you = save.hero || 'raju'; set.foe = pick(ORDER.filter((x) => x !== set.you));
+    set.you = save.hero || 'raju'; const here = ORDER.filter((x) => x !== set.you && Art.sheet(x).done && KITE[x].done); set.foe = here.length ? pick(here) : set.foe !== set.you ? set.foe : pick(ORDER.filter((x) => x !== set.you));
     show('menu', 'goStory');
   }
 
   /* the opening: who made it. Plays by itself once the pictures are here; any click or key skips it */
-  let cues = [], silent = false, offered = false;                  // silent = the browser is holding the sound back until a click
-  const hint = () => { $('wake').hidden = !Sound.blocked; };
-  addEventListener('soundchange', hint);
+  let cues = [], fetched = false;
+  const needed = () => ['p', 'r'].flatMap((s) => [Art.sheet(who(s)), kiteOf(s)]);        // what has to be here before two players can be shown
+  function fetchRest() {                                          // everything else, while the opening plays
+    if (fetched) return; fetched = true;
+    Promise.all([...ORDER.map((id) => Art.sheet(id)), ...Object.values(KITE)].map(want)).then(() => { for (const i of [...Object.values(BG), Art.chhoti]) want(i); Sound.rest(); });
+  }
   function intro() {
     Sound.start(); $('intro').classList.remove('run'); cues = []; show('intro'); if (save.sky === 'auto') view.dark = 0.95;                       // night turns into day behind the names
-    const ready = [...$('intro').querySelectorAll('img')].map((i) => i.decode()); for (const n of ['name', 'kite-gold']) ready.push(pic(n + '.png').decode());
+    const ready = [...$('intro').querySelectorAll('img')].map((i) => i.decode()); for (const i of [BG[view.city], ...needed(), KITE.gold, NAME]) ready.push(want(i));
     ready.push(Sound.ready()); if (document.fonts) ready.push(document.fonts.load("26px 'Yatra One'"));
-    Promise.race([Promise.allSettled(ready), new Promise((r) => setTimeout(r, 2500))]).then(() => {
-      if (screen !== 'intro') return;
-      $('intro').classList.add('run'); Sound.opening(1.72); silent = Sound.blocked; hint(); if (!calm.matches) cues.push(setTimeout(() => { shake = 18; flash = 0.6; confetti(); }, 1760)); cues.push(setTimeout(leave, 3150));
+    Promise.race([Promise.allSettled(ready), new Promise((r) => setTimeout(r, 20000))]).then(() => {
+      body.classList.add('ready'); fetchRest(); if (screen !== 'intro') return;
+      $('intro').classList.add('run'); Sound.opening(1.72); if (!calm.matches) cues.push(setTimeout(() => { shake = 18; flash = 0.6; confetti(); }, 1760)); cues.push(setTimeout(leave, 3150));
     });
   }
   function leave() {
@@ -65,9 +69,8 @@
     if (landed && to.width) logo.animate([{ transform: `translate(${from.x + from.width / 2 - to.x - to.width / 2}px,${from.y + from.height / 2 - to.y - to.height / 2}px) scale(${from.width / to.width})` }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3,1.25,.5,1)' });
     [...$('menu').querySelectorAll('nav button,.row')].forEach((b, i) => b.animate([{ transform: 'translateY(46px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: 60 + i * 55, easing: 'cubic-bezier(.3,1.3,.5,1)', fill: 'backwards' }));
   }
-  function skip() { if (silent && !offered) { silent = false; offered = true; intro(); } else leave(); }      // first click turns the sound on and starts again, the next one skips
   $('replay').onclick = () => intro();
-  $('intro').onclick = (e) => { if (!e.target.closest('a')) skip(); };
+  $('intro').onclick = (e) => { if (!e.target.closest('a') && body.classList.contains('ready')) leave(); };
 
   /* ---------- choosing ---------- */
   let step = 'you', choice = null;
@@ -366,7 +369,7 @@
   function use(side, move, on) { if (move === 'dheel') held[side] = on; else if (on) press[side][move] = true; button(side, move).classList.toggle('on', on); }
   addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (screen === 'intro') { if (!e.repeat) { e.preventDefault(); skip(); } return; }
+    if (screen === 'intro') { if (!e.repeat) { e.preventDefault(); if (body.classList.contains('ready')) leave(); } return; }
     if (e.code === 'KeyM' && !e.repeat) return waking && !Sound.muted ? undefined : toggleMute();
     if (screen === 'play' || screen === 'pause') {
       if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) return screen === 'play' ? pause() : resume();
@@ -491,7 +494,7 @@
     line(); g.strokeStyle = color || '#FFFFFF'; g.lineWidth = width || 2.2; if (dash) g.setLineDash([9, 3]); g.stroke(); g.setLineDash([]);
   }
   const kiteOf = (side) => KITE[side === 'p' && save.kite !== 'own' && set.mode !== 'dost' && save.kite !== set.foe && (save.kite !== 'gold' || save.golden) ? save.kite : who(side)];
-  function kite(img, x, y, lean, size) { g.save(); g.translate(x, y); g.rotate(lean); g.scale(size, size); if (img.complete && img.naturalWidth) g.drawImage(img, -79, -48); g.restore(); }   // pivot where the sticks cross
+  function kite(img, x, y, lean, size) { g.save(); g.translate(x, y); g.rotate(lean); g.scale(size, size); want(img); if (img.naturalWidth) g.drawImage(img, -79, -48); g.restore(); }   // pivot where the sticks cross
   const lean = (k) => clamp(k.vx / 520, -0.6, 0.6) - 0.36 + Math.sin(time * 2.2 + (k.side === 'p' ? 0 : 2)) * 0.05;
   function lineOf(k) {
     const pts = K.stringPoints(k, 18), hot = k.on > 0 && k.power;
@@ -536,7 +539,7 @@
   function draw(dt) {
     g.setTransform(cv.width / 1280, 0, 0, cv.width / 1280, 0, 0);
     view.dark += clamp(view.want - view.dark, -dt * 0.35, dt * 0.35); bake(); g.drawImage(scene, 0, 0, 1280, 720);
-    if (view.fade > 0 && view.old && BG[view.old].complete) { g.globalAlpha = view.fade; g.drawImage(BG[view.old], 0, 0, 1280, 720); g.globalAlpha = 1; view.fade -= dt * 2.4; }
+    if (view.fade > 0 && view.old && BG[view.old].naturalWidth) { g.globalAlpha = view.fade; g.drawImage(BG[view.old], 0, 0, 1280, 720); g.globalAlpha = 1; view.fade -= dt * 2.4; }
     if (passing && (passing.t += dt) > passing.life) passing = null;
     air();
     if (screen === 'vs') return duel(dt);
@@ -648,7 +651,7 @@
       if ((cards -= dt) < 0) { cards = 0.4; for (const b of $('cards').children) { const c = b.querySelector('canvas'); if (c) Art.face(c, b.dataset.id, b.dataset.id === choice ? 'win' : 'fly', time); } }
     }
     if (screen === 'tell' && lineAt) { const e = $('lineText'), f = e.dataset.full; if (typed < f.length) { const was = Math.floor(typed); typed += dt * 48; if (Math.floor(typed) !== was) { e.textContent = f.slice(0, Math.floor(typed)); if (Math.floor(typed) % 3 === 0) Sound.play('type'); } } }
-    if (screen === 'vs' && (vsT -= dt) <= 0) begin();
+    if (screen === 'vs') { vsT -= dt; if (vsT <= 0.4 && needed().some((i) => (want(i), !i.done))) vsT = 0.4; if (vsT <= 0) begin(); }     // a slow connection: the versus screen waits for the art
     if (bannerT > 0 && (bannerT -= dt) <= 0) $('banner').hidden = true;
     if (screen === 'play') {
       if (stop > 0) stop -= dt;
